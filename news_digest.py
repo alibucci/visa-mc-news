@@ -25,7 +25,8 @@ import os
 import re
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from email.utils import parsedate_to_datetime
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import parse_qsl, quote_plus, urlencode, urlsplit, urlunsplit
@@ -72,6 +73,7 @@ class Source:
     url: str
     official: bool = False
     local: bool = False  # казахстанский источник: пропускать новости о картах и платежах и без Visa/MC
+    keyword_filter: bool = True  # False: не фильтровать по словам, всё решает Gemini (лента Нацбанка на казахском)
 
 
 @dataclass
@@ -121,6 +123,9 @@ SOURCES: list[Source] = [
     Source("Payments Dive", "https://www.paymentsdive.com/feeds/news/"),
     Source("Kursiv", "https://kz.kursiv.media/feed/", local=True),
     Source("Profit.kz", "https://profit.kz/rss/", local=True),
+    # Лента новостей Нацбанка РК (список лент: nationalbank.kz/ru/page/RSS). Тексты в ней на казахском
+    # во всех языковых версиях, ссылки ведут на русские страницы. 1–2 новости в день, поэтому без фильтра по словам.
+    Source("Нацбанк РК", "https://nationalbank.kz/rss_news_russian.xml", local=True, keyword_filter=False),
     Source("Google News: Visa newsroom", gnews("Visa newsroom announces")),
     Source("Google News: Mastercard announces", gnews("Mastercard announces")),
     Source("Google News: acquiring merchants", gnews("Visa OR Mastercard acquiring merchants")),
@@ -199,6 +204,19 @@ def entry_datetime(entry) -> datetime | None:
     return None
 
 
+def date_from_title(title: str) -> datetime | None:
+    """Некоторые ленты (Нацбанк РК) кладут в title дату, а сам заголовок — в description."""
+    if not re.match(r"^[A-Z][a-z]{2}, \d{1,2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}", title):
+        return None
+    try:
+        value = parsedate_to_datetime(title)
+    except (TypeError, ValueError):
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
 def title_key(title: str) -> str:
     return re.sub(r"[\W_]+", "", title.lower())
 
@@ -236,9 +254,12 @@ def items_from_entries(src: Source, entries: list, now: datetime) -> list[Item]:
     for entry in entries:
         url = entry.get("link") or ""
         title = clean_text(entry.get("title", ""))
+        snippet = clean_text(entry.get("summary", ""), limit=400)
+        published = entry_datetime(entry)
+        if published is None and (title_date := date_from_title(title)) and snippet:
+            published, title, snippet = title_date, snippet, ""
         if not url or not title:
             continue
-        published = entry_datetime(entry)
         if published and published < cutoff:
             continue
         publisher = src.name
@@ -248,9 +269,9 @@ def items_from_entries(src: Source, entries: list, now: datetime) -> list[Item]:
             suffix = f" - {publisher}"
             if title.endswith(suffix):
                 title = title[: -len(suffix)].strip()
-        snippet = clean_text(entry.get("summary", ""), limit=400)
         text = f"{title} {snippet}"
-        if not src.official and not mentions_brand(text) and not (src.local and mentions_local_payments(text)):
+        needs_filter = src.keyword_filter and not src.official
+        if needs_filter and not mentions_brand(text) and not (src.local and mentions_local_payments(text)):
             continue
         out.append(
             Item(
@@ -311,7 +332,7 @@ relevant = true, если новость относится к одной из �
 3. Безопасность и стандарты: 3-D Secure, токенизация (VTS, MDES), Click to Pay, PCI DSS, EMV, борьба с мошенничеством.
 4. Новые технологии в процессинге: платежи через ИИ-агентов, мгновенные переводы (Visa Direct, Mastercard Move), A2A-платежи, SoftPOS и Tap to Phone, новые API и сервисы для банков и эквайеров.
 5. Чарджбэки и споры: изменения процедур, сроков, кодов причин.
-6. Казахстан, Центральная Азия, СНГ: запуски Visa/Mastercard с местными банками, решения Национального банка РК и АРРФР о платёжных картах, эквайринге и платёжных системах, локальные партнёрства.
+6. Казахстан, Центральная Азия, СНГ: запуски Visa/Mastercard с местными банками, решения Национального банка РК и АРРФР о платёжных картах, эквайринге, платёжных системах, переводах и мгновенных платежах (лимиты, правила, тарифы, QR), локальные партнёрства.
 Темы 1–5 — только если речь о Visa или Mastercard (их сети, правилах, сервисах), а не мимоходом.
 Visa или Mastercard не обязаны быть главными героями: запуск партнёра на их сервисе (например, подключение к Visa Agentic Ready или Mastercard Agent Pay) тоже подходит.
 Новость о запуске, расширении, пилоте или рубеже продукта/сервиса Visa или Mastercard из тем 3–5 бери, даже если она вышла на биржевом или инвестиционном сайте (Yahoo Finance, Simply Wall St, Motley Fool и т.п.): оценивай суть, а не площадку.
@@ -321,16 +342,17 @@ relevant = false для:
 - финансовой отчётности, прогнозов, акций, дивидендов, buyback, конференций и звонков для инвесторов — то есть новостей, которые целиком про акции, оценку компании или финансовые результаты (сравнения «какую акцию купить», реакция инвесторов без новых фактов о продукте);
 - спонсорства, рекламы, мероприятий, кадровых назначений, наград;
 - въездных виз и визового режима;
-- общих новостей Нацбанка (ставка, инфляция, курс), если они не про карты, эквайринг или платёжные системы.
+- общих новостей Нацбанка (ставка, инфляция, курс, валютный контроль, рынок капитала, семинары), если они не про карты, эквайринг, платёжные системы или переводы.
 
 Поля ответа:
 - tags: 1–2 пометки из списка: "эмиссия", "эквайринг", "правила и тарифы", "безопасность", "технологии". Для нерелевантных — пустой список.
 - kz = true, если новость про Казахстан, Центральную Азию или СНГ, либо это глобальное изменение правил, тарифов, требований безопасности или стандартов Visa/Mastercard, которое затронет банки и мерчантов в Казахстане. Иначе false.
 - summary: 1–2 предложения на русском: что произошло и что это значит для процессора и его клиентов (эмитентов, эквайеров, мерчантов). Если есть срок внедрения — укажи его. Для нерелевантных — пустая строка.
+- title_ru: если заголовок не на русском и не на английском (например, на казахском) — перевод заголовка на русский; иначе пустая строка.
 - same_as: если новость описывает то же событие, что и другая новость из этого списка, укажи id той новости; иначе null. Если среди дублей есть official=true, указывай на неё.
 
 Верни только JSON вида:
-{"items": [{"id": "n1", "relevant": true, "tags": ["правила и тарифы"], "kz": false, "summary": "...", "same_as": null}]}
+{"items": [{"id": "n1", "relevant": true, "tags": ["правила и тарифы"], "kz": false, "summary": "...", "title_ru": "", "same_as": null}]}
 Ровно один объект на каждый id из входа.
 
 Новости:
@@ -433,6 +455,7 @@ def classify(items: list[Item], api_key: str, model: str) -> dict[str, dict]:
                 "tags": tags,
                 "kz": _as_bool(row.get("kz")),
                 "summary": clean_text(str(row.get("summary") or "")),
+                "title_ru": clean_text(str(row.get("title_ru") or "")),
                 "same_as": same_as if same_as in ids and same_as != row["id"] else None,
             }
         log.info("Gemini: пакет %d–%d, оценено %d", start + 1, start + len(batch), sum(1 for i in ids if i in results))
@@ -465,6 +488,8 @@ def select(items: list[Item], results: dict[str, dict]) -> list[Entry]:
     for group in groups.values():
         rep = min(group, key=lambda it: (not it.official, order[it.id]))
         res = results[rep.id]
+        if res.get("title_ru"):
+            rep = replace(rep, title=res["title_ru"])
         summary = res["summary"] or next((results[g.id]["summary"] for g in group if results[g.id]["summary"]), "")
         entries.append(
             Entry(

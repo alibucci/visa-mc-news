@@ -194,6 +194,46 @@ def test_local_sources_keep_payment_news_without_brand(net):
     assert [it.url for it in items] == ["https://kursiv.test/1"]
 
 
+NBK_XML = """<?xml version="1.0" encoding="utf-8"?><rss version="2.0"><channel><title>НБК</title>
+<item><link>https://nbk.test/ru/news/1</link><title><b>{fresh}</b></title>
+<description>Банкаралық мобильді төлемдер жүйесіндегі лимитті ұлғайту туралы</description></item>
+<item><link>https://nbk.test/ru/news/2</link><title><b>{old}</b></title>
+<description>Ескі жаңалық</description></item>
+</channel></rss>"""
+
+
+def test_nbk_feed_date_in_title_and_no_keyword_filter(net):
+    nbk = nd.Source("Нацбанк РК", "https://nbk.test/rss", local=True, keyword_filter=False)
+    xml = NBK_XML.format(
+        fresh=format_datetime((NOW - timedelta(hours=5)).astimezone(nd.ASTANA_TZ)),
+        old=format_datetime(NOW - timedelta(days=3)),
+    )
+    net({nbk.url: xml.encode()})
+    items, failed = nd.collect([nbk], NOW)
+    assert failed == []
+    assert len(items) == 1
+    it = items[0]
+    assert it.title.startswith("Банкаралық мобильді төлемдер")
+    assert it.published == NOW - timedelta(hours=5)
+    assert it.snippet == ""
+
+
+def test_date_from_title_ignores_normal_titles():
+    assert nd.date_from_title("Visa launches Tap to Phone") is None
+    assert nd.date_from_title("Thu, 17 Dec 2026 16:51:00 +0500") == datetime(2026, 12, 17, 11, 51, tzinfo=timezone.utc)
+
+
+def test_title_ru_replaces_title_in_message():
+    item = make_item(1, title="Лимитті ұлғайту туралы")
+    results = {
+        "n1": {"relevant": True, "tags": ["эмиссия"], "kz": True, "summary": "S", "title_ru": "Об увеличении лимита", "same_as": None}
+    }
+    entries = nd.select([item], results)
+    assert entries[0].item.title == "Об увеличении лимита"
+    assert item.title == "Лимитті ұлғайту туралы"  # исходный объект не меняется
+    assert "Об увеличении лимита" in nd.build_message(entries, [], NOW)
+
+
 def test_classify_tags_are_validated(net):
     answer = [
         {"id": "n1", "relevant": True, "tags": ["эквайринг", "кэшбэк", "безопасность", "технологии"]},

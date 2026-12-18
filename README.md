@@ -10,7 +10,7 @@ Mastercard (Mastercard IR) помечены ✅. Лента Visa IR не исп�
 
 ## Как это работает
 
-1. **Сбор.** Скрипт читает RSS: Mastercard IR, Finextra, Payments Dive, Kursiv, Profit.kz и
+1. **Сбор.** Скрипт читает RSS: Mastercard IR, Finextra, Payments Dive, Kursiv, Profit.kz, новости Нацбанка РК и
    несколько поисковых запросов Google News (список в `SOURCES` в `news_digest.py`). Сайты не парсятся,
    блокировки не обходятся. Если источник упал, остальные всё равно обрабатываются.
 2. **Фильтр.** Берутся новости не старше 36 часов. Из СМИ остаются только те, где упомянуты

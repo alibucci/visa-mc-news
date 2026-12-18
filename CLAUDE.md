@@ -29,6 +29,10 @@
   * Payments Dive: https://www.paymentsdive.com/feeds/news/
   * Kursiv: https://kz.kursiv.media/feed/
   * Profit.kz: https://profit.kz/rss/
+  * Нацбанк РК: https://nationalbank.kz/rss_news_russian.xml (добавлен 18.12.2026; список лент на
+    nationalbank.kz/ru/page/RSS). Особенности: во всех языковых версиях тексты на казахском, дата лежит в
+    `<title>`, а заголовок в `<description>` (`date_from_title`); ссылки ведут на /ru/. Фильтр по словам
+    выключен (`keyword_filter=False`), 1–2 новости в день разбирает Gemini и переводит заголовок (`title_ru`).
   * Google News RSS: `https://news.google.com/rss/search?q=<запрос>+when:2d&hl=..&gl=..&ceid=..`.
     Запросы: "Visa newsroom announces", "Mastercard announces", "Visa OR Mastercard acquiring merchants",
     "Visa OR Mastercard Kazakhstan", "Visa OR Mastercard Казахстан" (hl=ru, gl=KZ, ceid=KZ:ru),
