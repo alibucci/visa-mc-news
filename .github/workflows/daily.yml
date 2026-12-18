@@ -1,0 +1,57 @@
+name: Daily Visa/MC digest
+
+on:
+  schedule:
+    - cron: "0 4 * * *" # 09:00 по Астане (UTC+5)
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Пробный запуск: напечатать сообщение в лог, не отправлять в Slack и не сохранять состояние"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-digest
+  cancel-in-progress: false
+
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Build and send digest
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+          POST_EMPTY: ${{ vars.POST_EMPTY || '1' }}
+        run: python news_digest.py
+
+      - name: Commit state
+        if: env.DRY_RUN != '1'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state/sent.json
+          if git diff --cached --quiet; then
+            echo "Состояние не изменилось"
+            exit 0
+          fi
+          git commit -m "state: $(date -u +%F)"
+          git pull --rebase
+          git push

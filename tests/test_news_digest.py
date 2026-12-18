@@ -1,0 +1,387 @@
+"""Тесты дайджеста. Все внешние вызовы (RSS, Gemini, Slack) замоканы."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
+
+import pytest
+import requests
+
+import news_digest as nd
+
+NOW = datetime(2026, 12, 18, 4, 0, tzinfo=timezone.utc)
+WEBHOOK = "https://hooks.slack.test/services/T/B/X"
+
+
+# ---------------------------------------------------------------- помощники
+
+
+def rss(entries: list[dict]) -> bytes:
+    items = []
+    for e in entries:
+        date = format_datetime(e.get("date", NOW - timedelta(hours=2)))
+        source = f'<source url="https://pub.example">{e["source"]}</source>' if e.get("source") else ""
+        items.append(
+            f"<item><title>{e['title']}</title><link>{e['link']}</link>"
+            f"<description>{e.get('desc', '')}</description><pubDate>{date}</pubDate>{source}</item>"
+        )
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>t</title>'
+        + "".join(items)
+        + "</channel></rss>"
+    ).encode()
+
+
+class FakeResponse:
+    def __init__(self, status=200, content=b"", payload=None, headers=None, text=None):
+        self.status_code = status
+        self.content = content
+        self._payload = payload
+        self.headers = headers or {}
+        self.text = text if text is not None else (json.dumps(payload) if payload is not None else "")
+
+    def json(self):
+        return self._payload
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.HTTPError(f"HTTP {self.status_code}")
+
+
+def gemini_payload(items: list[dict]) -> dict:
+    return {"candidates": [{"content": {"parts": [{"text": json.dumps({"items": items}, ensure_ascii=False)}]}}]}
+
+
+class Net:
+    """Подменяет requests.get / requests.post и записывает вызовы."""
+
+    def __init__(self, feeds: dict[str, object], gemini: list | None = None, slack_status=200):
+        self.feeds = feeds
+        self.gemini = list(gemini or [])
+        self.slack_status = slack_status
+        self.gemini_calls: list[dict] = []
+        self.slack_posts: list[str] = []
+
+    def get(self, url, headers=None, timeout=None):
+        value = self.feeds.get(url)
+        if value is None or isinstance(value, Exception):
+            raise value or requests.ConnectionError("нет такого фида")
+        if isinstance(value, int):
+            return FakeResponse(status=value)
+        return FakeResponse(content=value)
+
+    def post(self, url, headers=None, json=None, timeout=None):
+        if "generativelanguage" in url:
+            self.gemini_calls.append({"headers": headers, "body": json})
+            resp = self.gemini.pop(0)
+            if isinstance(resp, Exception):
+                raise resp
+            return resp
+        self.slack_posts.append(json["text"])
+        return FakeResponse(status=self.slack_status, text="ok")
+
+
+@pytest.fixture
+def net(monkeypatch):
+    holder = {}
+
+    def install(*args, **kwargs):
+        fake = Net(*args, **kwargs)
+        monkeypatch.setattr(nd.requests, "get", fake.get)
+        monkeypatch.setattr(nd.requests, "post", fake.post)
+        holder["net"] = fake
+        return fake
+
+    monkeypatch.setattr(nd.time, "sleep", lambda s: None)
+    return install
+
+
+OFFICIAL = nd.Source("Visa IR", "https://ir.visa.test/rss", official=True)
+MEDIA = nd.Source("Finextra", "https://media.test/rss")
+KZ = nd.Source("Kursiv", "https://kursiv.test/rss")
+BROKEN = nd.Source("Profit.kz", "https://broken.test/rss")
+
+
+# ---------------------------------------------------------------- утилиты
+
+
+def test_normalize_url_strips_tracking():
+    a = nd.normalize_url("http://www.Example.com/news/item/?utm_source=x&b=2&a=1&fbclid=zz#top")
+    b = nd.normalize_url("https://example.com/news/item?a=1&b=2")
+    assert a == b == "https://example.com/news/item?a=1&b=2"
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("Visa launches tap to pay", True),
+        ("Mastercard's new fees", True),
+        ("Мастеркард снизит комиссии", True),
+        ("Банк выпустил карту Виза", True),
+        ("Карты визы и мастеркарда", True),
+        ("Новый телевизор и визуальный дизайн", False),
+        ("Apple Pay expands", False),
+    ],
+)
+def test_keyword_filter(text, expected):
+    assert nd.mentions_brand(text) is expected
+
+
+# ---------------------------------------------------------------- сбор RSS
+
+
+def test_collect_filters_media_and_freshness_and_survives_failures(net):
+    fake = net(
+        {
+            OFFICIAL.url: rss(
+                [
+                    {"title": "Visa reports fiscal results", "link": "https://ir.visa.test/1"},
+                    {"title": "Old release", "link": "https://ir.visa.test/old", "date": NOW - timedelta(hours=40)},
+                ]
+            ),
+            MEDIA.url: rss(
+                [
+                    {"title": "Mastercard cuts interchange", "link": "https://media.test/a?utm_source=rss"},
+                    {"title": "Stripe raises money", "link": "https://media.test/b"},
+                ]
+            ),
+            BROKEN.url: 503,
+        }
+    )
+    items, failed = nd.collect([MEDIA, BROKEN, OFFICIAL], NOW)
+    assert [it.title for it in items] == ["Visa reports fiscal results", "Mastercard cuts interchange"]
+    assert items[0].official and items[0].id == "n1"
+    assert items[1].key == "https://media.test/a"
+    assert failed == ["Profit.kz"]
+    assert fake.gemini_calls == []
+
+
+def test_google_news_publisher_and_title_suffix(net):
+    gsrc = nd.Source("Google News: Kazakhstan", "https://news.google.test/rss")
+    net({gsrc.url: rss([{"title": "Visa opens office in Almaty - Kursiv", "link": "https://g.test/x", "source": "Kursiv"}])})
+    items, _ = nd.collect([gsrc], NOW)
+    assert items[0].title == "Visa opens office in Almaty"
+    assert items[0].source == "Kursiv"
+
+
+def test_collect_drops_duplicates_keeping_official(net):
+    net(
+        {
+            MEDIA.url: rss([{"title": "Visa launches Flex Credential", "link": "https://media.test/flex"}]),
+            OFFICIAL.url: rss([{"title": "Visa Launches Flex Credential!", "link": "https://ir.visa.test/flex"}]),
+        }
+    )
+    items, _ = nd.collect([MEDIA, OFFICIAL], NOW)
+    assert len(items) == 1 and items[0].official
+
+
+# ---------------------------------------------------------------- Gemini
+
+
+def make_item(i, official=False, title=None, hours=1):
+    return nd.Item(
+        id=f"n{i}",
+        source="Visa IR" if official else "Finextra",
+        feed="x",
+        official=official,
+        title=title or f"Visa news {i}",
+        url=f"https://n.test/{i}",
+        key=f"https://n.test/{i}",
+        published=NOW - timedelta(hours=hours),
+        snippet="",
+    )
+
+
+def test_call_gemini_retries_on_429_and_5xx(net):
+    fake = net(
+        {},
+        gemini=[
+            FakeResponse(status=429, payload={"error": "quota"}),
+            FakeResponse(status=503, payload={"error": "busy"}),
+            FakeResponse(payload=gemini_payload([{"id": "n1", "relevant": True}])),
+        ],
+    )
+    data = nd.call_gemini("p", "key", "gemini-flash-latest")
+    assert data["items"][0]["id"] == "n1"
+    assert len(fake.gemini_calls) == 3
+    call = fake.gemini_calls[0]
+    assert call["headers"]["x-goog-api-key"] == "key"
+    assert call["body"]["generationConfig"] == {"responseMimeType": "application/json"}
+    assert "temperature" not in json.dumps(call["body"])
+
+
+def test_call_gemini_does_not_retry_on_400(net):
+    fake = net({}, gemini=[FakeResponse(status=400, payload={"error": "bad"})])
+    with pytest.raises(nd.LLMError):
+        nd.call_gemini("p", "key", "m")
+    assert len(fake.gemini_calls) == 1
+
+
+def test_call_gemini_skips_thought_parts_and_fences(net):
+    payload = {
+        "candidates": [
+            {
+                "content": {
+                    "parts": [
+                        {"text": "thinking...", "thought": True},
+                        {"text": '```json\n{"items": [{"id": "n1"}]}\n```'},
+                    ]
+                }
+            }
+        ]
+    }
+    net({}, gemini=[FakeResponse(payload=payload)])
+    assert nd.call_gemini("p", "k", "m") == {"items": [{"id": "n1"}]}
+
+
+def test_classify_batches_by_40(net, monkeypatch):
+    items = [make_item(i) for i in range(1, 46)]
+    answers = [
+        FakeResponse(payload=gemini_payload([{"id": it.id, "relevant": False} for it in items[:40]])),
+        FakeResponse(payload=gemini_payload([{"id": it.id, "relevant": False} for it in items[40:]])),
+    ]
+    fake = net({}, gemini=answers)
+    results = nd.classify(items, "k", "m")
+    assert len(fake.gemini_calls) == 2
+    assert len(results) == 45
+
+
+def test_select_merges_duplicates_prefers_official():
+    items = [make_item(1), make_item(2, official=True), make_item(3), make_item(4)]
+    results = {
+        "n1": {"relevant": True, "category": "эквайринг", "kz": True, "summary": "S1", "same_as": "n2"},
+        "n2": {"relevant": True, "category": "эквайринг", "kz": False, "summary": "S2", "same_as": None},
+        "n3": {"relevant": False, "category": "физлица", "kz": False, "summary": "", "same_as": None},
+        "n4": {"relevant": True, "category": "физлица", "kz": False, "summary": "S4", "same_as": None},
+    }
+    entries = nd.select(items, results)
+    assert [e.item.id for e in entries] == ["n2", "n4"]
+    assert entries[0].kz is True  # kz от дубля переносится на группу
+    assert entries[0].summary == "S2"
+
+
+# ---------------------------------------------------------------- сообщение
+
+
+def test_build_message_kz_block_first_and_failed_footer():
+    entries = [
+        nd.Entry(make_item(1, official=True, title="Visa <new> rules & fees"), "эквайринг", False, "Важно."),
+        nd.Entry(make_item(2, title="Mastercard в Казахстане"), "физлица", True, "Для KZ."),
+    ]
+    text = nd.build_message(entries, ["Profit.kz"], NOW)
+    assert text.index("Казахстан и регион") < text.index("*Мир*")
+    assert text.index("Mastercard в Казахстане") < text.index("Visa &lt;new&gt; rules &amp; fees")
+    assert "✅ <https://n.test/1|" in text
+    assert text.rstrip().endswith("_Не удалось открыть: Profit.kz_")
+
+
+def test_build_message_empty():
+    assert "Новых новостей по теме за сутки нет" in nd.build_message([], [], NOW)
+    assert nd.build_message([], [], NOW, post_empty=False) is None
+
+
+# ---------------------------------------------------------------- состояние
+
+
+def test_state_prunes_older_than_30_days(tmp_path):
+    path = tmp_path / "sent.json"
+    path.write_text(
+        json.dumps(
+            {
+                "urls": {
+                    "https://old.test": (NOW - timedelta(days=31)).isoformat(),
+                    "https://new.test": (NOW - timedelta(days=2)).isoformat(),
+                }
+            }
+        )
+    )
+    state = nd.load_state(path, NOW)
+    assert list(state["urls"]) == ["https://new.test"]
+    assert nd.load_state(tmp_path / "missing.json", NOW)["urls"] == {}
+
+
+# ---------------------------------------------------------------- run целиком
+
+
+def feeds_for_run():
+    return {
+        OFFICIAL.url: rss([{"title": "Visa sets new merchant rules", "link": "https://ir.visa.test/rules"}]),
+        MEDIA.url: rss(
+            [
+                {"title": "Visa new merchant rules explained", "link": "https://media.test/rules?utm_medium=x"},
+                {"title": "Mastercard dividend declared", "link": "https://media.test/div"},
+            ]
+        ),
+        KZ.url: rss([{"title": "Visa запускает токенизацию в Казахстане", "link": "https://kursiv.test/kz"}]),
+        BROKEN.url: requests.ConnectionError("boom"),
+    }
+
+
+GEMINI_OK = [
+    {"id": "n1", "relevant": True, "category": "эквайринг", "kz": True, "summary": "Новые правила.", "same_as": None},
+    {"id": "n2", "relevant": True, "category": "эквайринг", "kz": False, "summary": "Пересказ.", "same_as": "n1"},
+    {"id": "n3", "relevant": False, "category": "физлица", "kz": False, "summary": "", "same_as": None},
+    {"id": "n4", "relevant": True, "category": "физлица", "kz": True, "summary": "Токены в KZ.", "same_as": None},
+]
+
+
+def test_run_posts_and_saves_state(net, tmp_path):
+    fake = net(feeds_for_run(), gemini=[FakeResponse(payload=gemini_payload(GEMINI_OK))])
+    state = tmp_path / "state" / "sent.json"
+    env = {"SLACK_WEBHOOK_URL": WEBHOOK, "GEMINI_API_KEY": "k"}
+    code = nd.run(env, NOW, [OFFICIAL, MEDIA, KZ, BROKEN], state)
+    assert code == 0
+    assert len(fake.slack_posts) == 1
+    msg = fake.slack_posts[0]
+    assert "✅ <https://ir.visa.test/rules|Visa sets new merchant rules>" in msg
+    assert "Visa new merchant rules explained" not in msg  # дубль склеен
+    assert "dividend" not in msg
+    assert "_Не удалось открыть: Profit.kz_" in msg
+    saved = json.loads(state.read_text())
+    assert set(saved["urls"]) == {
+        "https://ir.visa.test/rules",
+        "https://media.test/rules",
+        "https://media.test/div",
+        "https://kursiv.test/kz",
+    }
+    assert saved["last_run"].startswith("2026-12-18")
+
+    # второй запуск: всё уже отправлено → «новостей нет», Gemini не вызывается
+    code = nd.run(env, NOW + timedelta(hours=1), [OFFICIAL, MEDIA, KZ, BROKEN], state)
+    assert code == 0
+    assert "Новых новостей по теме за сутки нет" in fake.slack_posts[1]
+    assert len(fake.gemini_calls) == 1
+
+
+def test_run_post_empty_disabled(net, tmp_path):
+    fake = net({MEDIA.url: rss([])})
+    env = {"SLACK_WEBHOOK_URL": WEBHOOK, "GEMINI_API_KEY": "k", "POST_EMPTY": "0"}
+    assert nd.run(env, NOW, [MEDIA], tmp_path / "s.json") == 0
+    assert fake.slack_posts == []
+
+
+def test_run_llm_down_warns_and_keeps_state(net, tmp_path):
+    fake = net(feeds_for_run(), gemini=[FakeResponse(status=503, payload={})] * 5)
+    state = tmp_path / "sent.json"
+    code = nd.run({"SLACK_WEBHOOK_URL": WEBHOOK, "GEMINI_API_KEY": "k"}, NOW, [OFFICIAL, MEDIA, KZ], state)
+    assert code == 1
+    assert len(fake.gemini_calls) == 5
+    assert len(fake.slack_posts) == 1 and "Gemini недоступен" in fake.slack_posts[0]
+    assert not state.exists()
+
+
+def test_run_dry_run_prints_and_does_not_post(net, tmp_path, capsys):
+    fake = net(feeds_for_run(), gemini=[FakeResponse(payload=gemini_payload(GEMINI_OK))])
+    state = tmp_path / "sent.json"
+    code = nd.run({"DRY_RUN": "1", "GEMINI_API_KEY": "k"}, NOW, [OFFICIAL, MEDIA, KZ, BROKEN], state)
+    assert code == 0
+    assert fake.slack_posts == []
+    assert "Visa sets new merchant rules" in capsys.readouterr().out
+    assert not state.exists()
+
+
+def test_run_requires_webhook_unless_dry_run(net, tmp_path):
+    net({})
+    assert nd.run({"GEMINI_API_KEY": "k"}, NOW, [], tmp_path / "s.json") == 2
