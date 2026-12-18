@@ -277,6 +277,13 @@ def test_build_message_kz_block_first_and_failed_footer():
     assert text.rstrip().endswith("_Не удалось открыть: Profit.kz_")
 
 
+def test_message_link_has_no_utm():
+    item = make_item(1)
+    item.url = "https://www.finextra.com/pressarticle/1/x?utm_medium=rss&utm_source=feed&id=5"
+    text = nd.build_message([nd.Entry(item, "эквайринг", False, "")], [], NOW)
+    assert "<https://www.finextra.com/pressarticle/1/x?id=5|" in text
+
+
 def test_build_message_empty():
     assert "Новых новостей по теме за сутки нет" in nd.build_message([], [], NOW)
     assert nd.build_message([], [], NOW, post_empty=False) is None
@@ -363,11 +370,11 @@ def test_run_post_empty_disabled(net, tmp_path):
 
 
 def test_run_llm_down_warns_and_keeps_state(net, tmp_path):
-    fake = net(feeds_for_run(), gemini=[FakeResponse(status=503, payload={})] * 5)
+    fake = net(feeds_for_run(), gemini=[FakeResponse(status=503, payload={})] * 7)
     state = tmp_path / "sent.json"
     code = nd.run({"SLACK_WEBHOOK_URL": WEBHOOK, "GEMINI_API_KEY": "k"}, NOW, [OFFICIAL, MEDIA, KZ], state)
     assert code == 1
-    assert len(fake.gemini_calls) == 5
+    assert len(fake.gemini_calls) == 7
     assert len(fake.slack_posts) == 1 and "Gemini недоступен" in fake.slack_posts[0]
     assert not state.exists()
 

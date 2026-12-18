@@ -120,6 +120,19 @@ SOURCES: list[Source] = [
 # ---------------------------------------------------------------- утилиты
 
 
+def strip_tracking(url: str) -> str:
+    """Тот же URL, но без utm-меток и трекинговых параметров — для ссылки в сообщении."""
+    parts = urlsplit((url or "").strip())
+    if not parts.query:
+        return urlunsplit(parts)
+    query = [
+        (k, v)
+        for k, v in parse_qsl(parts.query, keep_blank_values=True)
+        if not k.lower().startswith("utm_") and k.lower() not in TRACKING_PARAMS
+    ]
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
+
+
 def normalize_url(url: str) -> str:
     """URL без utm-меток, трекинга, якоря и завершающего слэша — ключ для дедупликации."""
     url = (url or "").strip()
@@ -305,7 +318,8 @@ def _retry_delay(resp: requests.Response | None, attempt: int) -> float:
     return min(10.0 * 2 ** (attempt - 1), 120.0)
 
 
-def call_gemini(prompt: str, api_key: str, model: str, attempts: int = 5) -> dict:
+def call_gemini(prompt: str, api_key: str, model: str, attempts: int = 7) -> dict:
+    # бесплатный тариф часто отвечает 503 «high demand»: до 7 попыток, паузы 10, 20, 40, 80, 120, 120 с
     url = GEMINI_URL.format(model=model)
     body = {
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
@@ -427,7 +441,7 @@ def slack_escape(text: str) -> str:
 
 def format_entry(e: Entry) -> str:
     mark = "✅ " if e.item.official else ""
-    url = e.item.url.replace("|", "%7C").replace(">", "%3E")
+    url = strip_tracking(e.item.url).replace("|", "%7C").replace(">", "%3E")
     line = f"• {mark}<{url}|{slack_escape(e.item.title)}> — _{slack_escape(e.item.source)}_ · {e.category}"
     if e.summary:
         line += f"\n      {slack_escape(e.summary)}"
