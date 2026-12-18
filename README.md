@@ -41,30 +41,12 @@ Visa и Mastercard помечены ✅. Если какой-то источни
 
 Создать ключ на https://aistudio.google.com/apikey.
 
-### 3. Секреты репозитория
-
-GitHub: **Settings → Secrets and variables → Actions → New repository secret**:
-
-| Имя | Значение |
-|---|---|
-| `SLACK_WEBHOOK_URL` | URL вебхука |
-| `GEMINI_API_KEY` | ключ Gemini |
-
-Или из терминала (значение вводится в скрытом приглашении и не попадает в историю):
-
-```bash
-gh secret set SLACK_WEBHOOK_URL --repo alibucci/visa-mc-news
-gh secret set GEMINI_API_KEY --repo alibucci/visa-mc-news
-```
-
-Значения секретов не пишите в код, issues и чаты.
-
-### 4. Права на запись
+### 3. Права на запись
 
 **Settings → Actions → General → Workflow permissions → Read and write permissions → Save.**
 Без этого workflow не сможет закоммитить `state/sent.json`.
 
-### 5. Необязательные переменные
+### 4. Необязательные переменные
 
 **Settings → Secrets and variables → Actions → Variables**:
 
