@@ -2,7 +2,8 @@
 """Ежедневный дайджест новостей Visa и Mastercard для команды CNP Processing.
 
 Собирает открытые RSS-ленты, оставляет свежие (36 ч) и ещё не отправленные новости,
-просит Gemini отобрать релевантные (физлица / эквайринг), склеить дубли и написать
+просит Gemini отобрать важные для процессингового центра (правила, тарифы,
+безопасность, технологии, Казахстан), склеить дубли и написать
 краткое резюме на русском, затем отправляет одно сообщение в Slack через Incoming Webhook.
 
 Переменные окружения:
@@ -42,13 +43,22 @@ GEMINI_TIMEOUT = 180
 USER_AGENT = "Mozilla/5.0 (compatible; visa-mc-digest/1.0)"
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 DEFAULT_MODEL = "gemini-flash-latest"
-CATEGORIES = ("физлица", "эквайринг", "физлица и эквайринг")
+TAGS = ("эмиссия", "эквайринг", "правила и тарифы", "безопасность", "технологии")
 STATE_PATH = Path(__file__).resolve().parent / "state" / "sent.json"
 SLACK_MAX_CHARS = 39000
 
 # Для СМИ: новость берём, только если в заголовке или анонсе есть одно из этих слов.
 KEYWORDS_RE = re.compile(
     r"\b(visa|mastercard|master\s?card|мастер\s?кард\w*|виза|визы|визе|визу|визой)\b",
+    re.IGNORECASE,
+)
+
+# Для казахстанских СМИ и запроса про регулятора: новости о картах и платежах берём и без упоминания
+# Visa/Mastercard (решения Нацбанка РК о картах, требования к эквайрингу и т.п.). Слово «Нацбанк» само по себе
+# не годится: пропустит ставку и курс. Лишнее отсеивает потом Gemini.
+LOCAL_KEYWORDS_RE = re.compile(
+    r"эквайринг\w*|платёжн\w* карт\w*|платежн\w* карт\w*|карточн\w*|процессинг\w*|токенизац\w*"
+    r"|\bqr-плат\w*|платёжн\w* систем\w*|платежн\w* систем\w*",
     re.IGNORECASE,
 )
 
@@ -60,6 +70,7 @@ class Source:
     name: str
     url: str
     official: bool = False
+    local: bool = False  # казахстанский источник: пропускать новости о картах и платежах и без Visa/MC
 
 
 @dataclass
@@ -78,7 +89,7 @@ class Item:
 @dataclass
 class Entry:
     item: Item
-    category: str
+    tags: list[str]
     kz: bool
     summary: str
 
@@ -106,14 +117,24 @@ SOURCES: list[Source] = [
     Source("Mastercard IR", "https://investor.mastercard.com/" + _IR_TAIL, official=True),
     Source("Finextra", "https://www.finextra.com/rss/headlines.aspx"),
     Source("Payments Dive", "https://www.paymentsdive.com/feeds/news/"),
-    Source("Kursiv", "https://kz.kursiv.media/feed/"),
-    Source("Profit.kz", "https://profit.kz/rss/"),
+    Source("Kursiv", "https://kz.kursiv.media/feed/", local=True),
+    Source("Profit.kz", "https://profit.kz/rss/", local=True),
     Source("Google News: Visa newsroom", gnews("Visa newsroom announces")),
     Source("Google News: Mastercard announces", gnews("Mastercard announces")),
     Source("Google News: acquiring merchants", gnews("Visa OR Mastercard acquiring merchants")),
     Source("Google News: Kazakhstan", gnews("Visa OR Mastercard Kazakhstan")),
     Source("Google News: Казахстан", gnews("Visa OR Mastercard Казахстан", "ru", "KZ", "KZ:ru")),
     Source("Google News: Central Asia", gnews("Visa OR Mastercard Central Asia")),
+    Source("Google News: rules and fees", gnews("(Visa OR Mastercard) (interchange OR mandate OR \"scheme fees\")")),
+    Source(
+        "Google News: security",
+        gnews("(Visa OR Mastercard) (tokenization OR \"3-D Secure\" OR chargeback OR \"Click to Pay\")"),
+    ),
+    Source(
+        "Google News: Нацбанк РК",
+        gnews("Национальный банк Казахстана платежные карты OR эквайринг", "ru", "KZ", "KZ:ru"),
+        local=True,
+    ),
 ]
 
 
@@ -162,6 +183,10 @@ def clean_text(value: str, limit: int | None = None) -> str:
 
 def mentions_brand(text: str) -> bool:
     return bool(KEYWORDS_RE.search(text or ""))
+
+
+def mentions_local_payments(text: str) -> bool:
+    return bool(LOCAL_KEYWORDS_RE.search(text or ""))
 
 
 def entry_datetime(entry) -> datetime | None:
@@ -222,7 +247,8 @@ def items_from_entries(src: Source, entries: list, now: datetime) -> list[Item]:
             if title.endswith(suffix):
                 title = title[: -len(suffix)].strip()
         snippet = clean_text(entry.get("summary", ""), limit=400)
-        if not src.official and not mentions_brand(f"{title} {snippet}"):
+        text = f"{title} {snippet}"
+        if not src.official and not mentions_brand(text) and not (src.local and mentions_local_payments(text)):
             continue
         out.append(
             Item(
@@ -272,19 +298,35 @@ def collect(sources: list[Source], now: datetime) -> tuple[list[Item], list[str]
 
 # ---------------------------------------------------------------- Gemini
 
-PROMPT = """Ты аналитик казахстанского платёжного процессора CNP Processing: эквайринг для мерчантов и выпуск карт для банков.
+PROMPT = """Ты аналитик казахстанского процессингового центра processing.kz (CNP Processing). Компания обслуживает банки-эмитенты, эквайеров и мерчантов: процессинг карт Visa и Mastercard, эквайринг, токенизация, 3-D Secure, антифрод, споры.
+Главный вопрос к каждой новости: придётся ли процессору что-то менять в системах, тарифах или договорах, или это открывает новую услугу для клиентов-банков?
+
 Ниже список новостей в JSON. Для КАЖДОЙ новости верни оценку.
 
-Правила:
-- relevant = true, только если новость о Visa или Mastercard (компания, её сеть, продукты, правила, тарифы, сервисы) И касается держателей карт (физлиц) или эквайринга/мерчантов. Если Visa или Mastercard упомянуты мимоходом — false.
-- relevant = false для: финансовой отчётности и прогнозов, дивидендов и выкупа акций, конференций и звонков для инвесторов, спонсорства (спорт, мероприятия), кадровых назначений, въездных виз и визового режима.
-- category: "физлица", "эквайринг" или "физлица и эквайринг".
-- kz = true, если новость про Казахстан, Центральную Азию или СНГ, либо это глобальное изменение правил, тарифов (interchange, комиссии платёжной системы), требований безопасности или стандартов, которое затронет банки и мерчантов в Казахстане. Иначе false.
-- summary: 1–2 предложения на русском: что произошло и почему это важно эквайеру или эмитенту. Для нерелевантных — пустая строка.
+relevant = true, если новость относится к одной из тем:
+1. Правила и обязательные требования Visa/Mastercard: обновления правил, сроки внедрения (mandates), новые форматы сообщений, штрафы.
+2. Тарифы и комиссии: interchange, scheme fees, комиссии за трансграничные операции.
+3. Безопасность и стандарты: 3-D Secure, токенизация (VTS, MDES), Click to Pay, PCI DSS, EMV, борьба с мошенничеством.
+4. Новые технологии в процессинге: платежи через ИИ-агентов, мгновенные переводы (Visa Direct, Mastercard Move), A2A-платежи, SoftPOS и Tap to Phone, новые API и сервисы для банков и эквайеров.
+5. Чарджбэки и споры: изменения процедур, сроков, кодов причин.
+6. Казахстан, Центральная Азия, СНГ: запуски Visa/Mastercard с местными банками, решения Национального банка РК и АРРФР о платёжных картах, эквайринге и платёжных системах, локальные партнёрства.
+Темы 1–5 — только если речь о Visa или Mastercard (их сети, правилах, сервисах), а не мимоходом.
+
+relevant = false для:
+- новостей для потребителей и маркетинга: кэшбэк, программы лояльности, кобрендовые и новые карты банков в других странах, акции, путешествия;
+- финансовой отчётности, прогнозов, акций, дивидендов, buyback, конференций и звонков для инвесторов;
+- спонсорства, рекламы, мероприятий, кадровых назначений, наград;
+- въездных виз и визового режима;
+- общих новостей Нацбанка (ставка, инфляция, курс), если они не про карты, эквайринг или платёжные системы.
+
+Поля ответа:
+- tags: 1–2 пометки из списка: "эмиссия", "эквайринг", "правила и тарифы", "безопасность", "технологии". Для нерелевантных — пустой список.
+- kz = true, если новость про Казахстан, Центральную Азию или СНГ, либо это глобальное изменение правил, тарифов, требований безопасности или стандартов Visa/Mastercard, которое затронет банки и мерчантов в Казахстане. Иначе false.
+- summary: 1–2 предложения на русском: что произошло и что это значит для процессора и его клиентов (эмитентов, эквайеров, мерчантов). Если есть срок внедрения — укажи его. Для нерелевантных — пустая строка.
 - same_as: если новость описывает то же событие, что и другая новость из этого списка, укажи id той новости; иначе null. Если среди дублей есть official=true, указывай на неё.
 
 Верни только JSON вида:
-{"items": [{"id": "n1", "relevant": true, "category": "эквайринг", "kz": false, "summary": "...", "same_as": null}]}
+{"items": [{"id": "n1", "relevant": true, "tags": ["правила и тарифы"], "kz": false, "summary": "...", "same_as": null}]}
 Ровно один объект на каждый id из входа.
 
 Новости:
@@ -377,13 +419,14 @@ def classify(items: list[Item], api_key: str, model: str) -> dict[str, dict]:
         for row in data["items"]:
             if not isinstance(row, dict) or row.get("id") not in ids:
                 continue
-            category = row.get("category")
-            if category not in CATEGORIES:
-                category = "физлица и эквайринг"
+            raw_tags = row.get("tags") or []
+            if isinstance(raw_tags, str):
+                raw_tags = [raw_tags]
+            tags = [tag for tag in TAGS if tag in raw_tags][:2] if isinstance(raw_tags, list) else []
             same_as = row.get("same_as")
             results[row["id"]] = {
                 "relevant": _as_bool(row.get("relevant")),
-                "category": category,
+                "tags": tags,
                 "kz": _as_bool(row.get("kz")),
                 "summary": clean_text(str(row.get("summary") or "")),
                 "same_as": same_as if same_as in ids and same_as != row["id"] else None,
@@ -422,7 +465,7 @@ def select(items: list[Item], results: dict[str, dict]) -> list[Entry]:
         entries.append(
             Entry(
                 item=rep,
-                category=res["category"],
+                tags=res["tags"],
                 kz=any(results[g.id]["kz"] for g in group),
                 summary=summary,
             )
@@ -442,7 +485,9 @@ def slack_escape(text: str) -> str:
 def format_entry(e: Entry) -> str:
     mark = "✅ " if e.item.official else ""
     url = strip_tracking(e.item.url).replace("|", "%7C").replace(">", "%3E")
-    line = f"• {mark}<{url}|{slack_escape(e.item.title)}> — _{slack_escape(e.item.source)}_ · {e.category}"
+    line = f"• {mark}<{url}|{slack_escape(e.item.title)}> — _{slack_escape(e.item.source)}_"
+    if e.tags:
+        line += " · " + ", ".join(e.tags)
     if e.summary:
         line += f"\n      {slack_escape(e.summary)}"
     return line

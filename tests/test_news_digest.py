@@ -177,6 +177,36 @@ def test_collect_drops_duplicates_keeping_official(net):
     assert len(items) == 1 and items[0].official
 
 
+def test_local_sources_keep_payment_news_without_brand(net):
+    local = nd.Source("Kursiv", "https://kursiv.test/local", local=True)
+    net(
+        {
+            local.url: rss(
+                [
+                    {"title": "Нацбанк ужесточил требования к эквайрингу", "link": "https://kursiv.test/1"},
+                    {"title": "Нацбанк сохранил базовую ставку", "link": "https://kursiv.test/2"},
+                ]
+            ),
+            MEDIA.url: rss([{"title": "Нацбанк ужесточил требования к эквайрингу в РК", "link": "https://media.test/1"}]),
+        }
+    )
+    items, _ = nd.collect([local, MEDIA], NOW)
+    assert [it.url for it in items] == ["https://kursiv.test/1"]
+
+
+def test_classify_tags_are_validated(net):
+    answer = [
+        {"id": "n1", "relevant": True, "tags": ["эквайринг", "кэшбэк", "безопасность", "технологии"]},
+        {"id": "n2", "relevant": True, "tags": "эмиссия"},
+        {"id": "n3", "relevant": False},
+    ]
+    net({}, gemini=[FakeResponse(payload=gemini_payload(answer))])
+    res = nd.classify([make_item(1), make_item(2), make_item(3)], "k", "m")
+    assert res["n1"]["tags"] == ["эквайринг", "безопасность"]
+    assert res["n2"]["tags"] == ["эмиссия"]
+    assert res["n3"]["tags"] == []
+
+
 # ---------------------------------------------------------------- Gemini
 
 
@@ -251,10 +281,10 @@ def test_classify_batches_by_40(net, monkeypatch):
 def test_select_merges_duplicates_prefers_official():
     items = [make_item(1), make_item(2, official=True), make_item(3), make_item(4)]
     results = {
-        "n1": {"relevant": True, "category": "эквайринг", "kz": True, "summary": "S1", "same_as": "n2"},
-        "n2": {"relevant": True, "category": "эквайринг", "kz": False, "summary": "S2", "same_as": None},
-        "n3": {"relevant": False, "category": "физлица", "kz": False, "summary": "", "same_as": None},
-        "n4": {"relevant": True, "category": "физлица", "kz": False, "summary": "S4", "same_as": None},
+        "n1": {"relevant": True, "tags": ["эквайринг"], "kz": True, "summary": "S1", "same_as": "n2"},
+        "n2": {"relevant": True, "tags": ["эквайринг"], "kz": False, "summary": "S2", "same_as": None},
+        "n3": {"relevant": False, "tags": [], "kz": False, "summary": "", "same_as": None},
+        "n4": {"relevant": True, "tags": [], "kz": False, "summary": "S4", "same_as": None},
     }
     entries = nd.select(items, results)
     assert [e.item.id for e in entries] == ["n2", "n4"]
@@ -267,20 +297,22 @@ def test_select_merges_duplicates_prefers_official():
 
 def test_build_message_kz_block_first_and_failed_footer():
     entries = [
-        nd.Entry(make_item(1, official=True, title="Visa <new> rules & fees"), "эквайринг", False, "Важно."),
-        nd.Entry(make_item(2, title="Mastercard в Казахстане"), "физлица", True, "Для KZ."),
+        nd.Entry(make_item(1, official=True, title="Visa <new> rules & fees"), ["правила и тарифы"], False, "Важно."),
+        nd.Entry(make_item(2, title="Mastercard в Казахстане"), ["эмиссия", "технологии"], True, "Для KZ."),
     ]
     text = nd.build_message(entries, ["Profit.kz"], NOW)
     assert text.index("Казахстан и регион") < text.index("*Мир*")
     assert text.index("Mastercard в Казахстане") < text.index("Visa &lt;new&gt; rules &amp; fees")
     assert "✅ <https://n.test/1|" in text
+    assert "_Finextra_ · эмиссия, технологии" in text
+    assert "_Visa IR_ · правила и тарифы" in text
     assert text.rstrip().endswith("_Не удалось открыть: Profit.kz_")
 
 
 def test_message_link_has_no_utm():
     item = make_item(1)
     item.url = "https://www.finextra.com/pressarticle/1/x?utm_medium=rss&utm_source=feed&id=5"
-    text = nd.build_message([nd.Entry(item, "эквайринг", False, "")], [], NOW)
+    text = nd.build_message([nd.Entry(item, [], False, "")], [], NOW)
     assert "<https://www.finextra.com/pressarticle/1/x?id=5|" in text
 
 
@@ -327,10 +359,10 @@ def feeds_for_run():
 
 
 GEMINI_OK = [
-    {"id": "n1", "relevant": True, "category": "эквайринг", "kz": True, "summary": "Новые правила.", "same_as": None},
-    {"id": "n2", "relevant": True, "category": "эквайринг", "kz": False, "summary": "Пересказ.", "same_as": "n1"},
-    {"id": "n3", "relevant": False, "category": "физлица", "kz": False, "summary": "", "same_as": None},
-    {"id": "n4", "relevant": True, "category": "физлица", "kz": True, "summary": "Токены в KZ.", "same_as": None},
+    {"id": "n1", "relevant": True, "tags": ["эквайринг"], "kz": True, "summary": "Новые правила.", "same_as": None},
+    {"id": "n2", "relevant": True, "tags": ["эквайринг"], "kz": False, "summary": "Пересказ.", "same_as": "n1"},
+    {"id": "n3", "relevant": False, "tags": [], "kz": False, "summary": "", "same_as": None},
+    {"id": "n4", "relevant": True, "tags": [], "kz": True, "summary": "Токены в KZ.", "same_as": None},
 ]
 
 
