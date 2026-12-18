@@ -159,11 +159,18 @@ def test_collect_filters_media_and_freshness_and_survives_failures(net):
 
 
 def test_google_news_publisher_and_title_suffix(net):
-    gsrc = nd.Source("Google News: Kazakhstan", "https://news.google.test/rss")
+    gsrc = nd.Source("Google News: Kazakhstan", "https://news.google.com/rss/search?q=kz")
     net({gsrc.url: rss([{"title": "Visa opens office in Almaty - Kursiv", "link": "https://g.test/x", "source": "Kursiv"}])})
     items, _ = nd.collect([gsrc], NOW)
     assert items[0].title == "Visa opens office in Almaty"
     assert items[0].source == "Kursiv"
+
+
+def test_google_news_empty_title_after_suffix_is_skipped(net):
+    gsrc = nd.Source("Visa Казахстан (Google News)", "https://news.google.com/rss/search?q=site", official=True)
+    net({gsrc.url: rss([{"title": "- visa.com.kz", "link": "https://g.test/empty", "source": "visa.com.kz"}])})
+    items, _ = nd.collect([gsrc], NOW)
+    assert items == []
 
 
 def test_collect_drops_duplicates_keeping_official(net):

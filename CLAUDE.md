@@ -24,6 +24,10 @@
   (никаких прокси, stealth-браузеров и подмены User-Agent).
   * ~~Visa IR~~ (investor.visa.com/rss/PressRelease.aspx…): убран 18.12.2026 по решению пользователя, из GitHub
     всегда 403 и каждый день висел в «Не удалось открыть». Возвращать только если перестанет блокировать.
+  * Официальные новости Visa вместо неё (добавлены 18.12.2026, official=True, ✅): Google News RSS с запросами
+    `site:investor.visa.com`, `site:corporate.visa.com`, `site:visa.com.kz` (hl=ru, gl=KZ). Это индекс Google,
+    а не обход блокировки: сайт Visa сами не запрашиваем. Задержка индексации от нескольких часов до суток.
+    Google News определяется по адресу ленты (`news.google.com`), а не по имени источника.
   * Mastercard IR: https://investor.mastercard.com/rss/PressRelease.aspx?LanguageId=1&CategoryWorkflowId=00000000-0000-0000-0000-000000000000&tags=
   * Finextra: https://www.finextra.com/rss/headlines.aspx
   * Payments Dive: https://www.paymentsdive.com/feeds/news/

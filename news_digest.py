@@ -116,8 +116,11 @@ _IR_TAIL = (
 )
 
 SOURCES: list[Source] = [
-    # Visa IR (investor.visa.com) убран 18.12.2026: из GitHub Actions всегда 403. Официальные новости Visa
-    # приходят через Google News («Visa newsroom announces» и тематические запросы).
+    # Лента Visa IR (investor.visa.com/rss) убрана 18.12.2026: из GitHub Actions всегда 403. Вместо неё
+    # официальные страницы Visa берём из индекса Google News по site: (сайт Visa сами не запрашиваем).
+    Source("Visa IR (Google News)", gnews("site:investor.visa.com"), official=True),
+    Source("Visa newsroom (Google News)", gnews("site:corporate.visa.com"), official=True),
+    Source("Visa Казахстан (Google News)", gnews("site:visa.com.kz", "ru", "KZ", "KZ:ru"), official=True, local=True),
     Source("Mastercard IR", "https://investor.mastercard.com/" + _IR_TAIL, official=True),
     Source("Finextra", "https://www.finextra.com/rss/headlines.aspx"),
     Source("Payments Dive", "https://www.paymentsdive.com/feeds/news/"),
@@ -264,11 +267,11 @@ def items_from_entries(src: Source, entries: list, now: datetime) -> list[Item]:
             continue
         publisher = src.name
         src_meta = entry.get("source")
-        if src.name.startswith("Google News"):
+        if "news.google.com" in src.url:
             publisher = (src_meta or {}).get("title") or "Google News"
-            suffix = f" - {publisher}"
-            if title.endswith(suffix):
-                title = title[: -len(suffix)].strip()
+            title = re.sub(rf"(^|\s)-\s*{re.escape(publisher)}$", "", title).strip()
+            if not title:  # страница без заголовка, например «- visa.com.kz»
+                continue
         text = f"{title} {snippet}"
         needs_filter = src.keyword_filter and not src.official
         if needs_filter and not mentions_brand(text) and not (src.local and mentions_local_payments(text)):
