@@ -22,7 +22,8 @@
   «Казахстан и регион», потом «Мир».
 - **Источники:** только открытые RSS. Без парсинга сайтов и без обхода блокировок
   (никаких прокси, stealth-браузеров и подмены User-Agent).
-  * Visa IR: https://investor.visa.com/rss/PressRelease.aspx?LanguageId=1&CategoryWorkflowId=00000000-0000-0000-0000-000000000000&tags=
+  * ~~Visa IR~~ (investor.visa.com/rss/PressRelease.aspx…): убран 18.12.2026 по решению пользователя, из GitHub
+    всегда 403 и каждый день висел в «Не удалось открыть». Возвращать только если перестанет блокировать.
   * Mastercard IR: https://investor.mastercard.com/rss/PressRelease.aspx?LanguageId=1&CategoryWorkflowId=00000000-0000-0000-0000-000000000000&tags=
   * Finextra: https://www.finextra.com/rss/headlines.aspx
   * Payments Dive: https://www.paymentsdive.com/feeds/news/
@@ -81,7 +82,7 @@
 
 ## Заметки
 
-- Первый dry-run в GitHub Actions (18.12.2026): Visa IR отвечает 403 и из GitHub, поэтому стабильно
-  попадает в «Не удалось открыть». Finextra из GitHub открывается (локально был 403). Обходить блокировку
-  нельзя; официальные новости Visa пока приходят через Google News («Visa newsroom announces»).
+- Первый dry-run в GitHub Actions (18.12.2026): Visa IR отвечала 403 и из GitHub, поэтому в тот же день её
+  убрали из источников. Finextra из GitHub открывается (локально был 403). Обходить блокировки нельзя;
+  официальные новости Visa приходят через Google News («Visa newsroom announces»).
 - Gemini на бесплатном тарифе часто отвечает 503 «high demand», поэтому до 7 попыток с паузами до 120 с.

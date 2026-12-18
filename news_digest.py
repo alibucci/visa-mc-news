@@ -114,7 +114,8 @@ _IR_TAIL = (
 )
 
 SOURCES: list[Source] = [
-    Source("Visa IR", "https://investor.visa.com/" + _IR_TAIL, official=True),
+    # Visa IR (investor.visa.com) убран 18.12.2026: из GitHub Actions всегда 403. Официальные новости Visa
+    # приходят через Google News («Visa newsroom announces» и тематические запросы).
     Source("Mastercard IR", "https://investor.mastercard.com/" + _IR_TAIL, official=True),
     Source("Finextra", "https://www.finextra.com/rss/headlines.aspx"),
     Source("Payments Dive", "https://www.paymentsdive.com/feeds/news/"),
