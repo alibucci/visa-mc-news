@@ -10,7 +10,7 @@
 ## Решения (согласованы)
 
 - **Хостинг:** GitHub Actions, публичный репозиторий https://github.com/alibucci/visa-mc-news.
-  Расписание: cron `0 4 * * *` = 09:00 по Астане. Плюс ручной запуск `workflow_dispatch` с галочкой `dry_run`.
+  Расписание: cron `30 5 * * *` = 10:30 по Астане. Плюс ручной запуск `workflow_dispatch` с галочкой `dry_run`.
 - **Slack:** ТОЛЬКО канал #visa-mastercard-news через Incoming Webhook (приложение «Visa-MC News»).
   Секрет `SLACK_WEBHOOK_URL`. Другие каналы не трогать.
 - **Охват:** мировые новости и новости, влияющие на Казахстан. В сообщении сначала блок

@@ -2,7 +2,7 @@ name: Daily Visa/MC digest
 
 on:
   schedule:
-    - cron: "0 4 * * *" # 09:00 по Астане (UTC+5)
+    - cron: "30 5 * * *" # 10:30 по Астане (UTC+5)
   workflow_dispatch:
     inputs:
       dry_run:
