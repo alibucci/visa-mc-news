@@ -12,6 +12,7 @@
   GEMINI_MODEL       модель, по умолчанию gemini-flash-latest
   DRY_RUN=1          напечатать сообщение вместо отправки и не сохранять состояние
   POST_EMPTY=0       не писать в Slack, если новостей нет
+  IGNORE_STATE=1     только вместе с DRY_RUN=1: проверить и уже отправленные новости (для настройки фильтра)
 """
 
 from __future__ import annotations
@@ -585,6 +586,7 @@ def run(
     sources = SOURCES if sources is None else sources
     dry_run = env.get("DRY_RUN", "0").strip() == "1"
     post_empty = env.get("POST_EMPTY", "1").strip() != "0"
+    ignore_state = dry_run and env.get("IGNORE_STATE", "0").strip() == "1"
     webhook = env.get("SLACK_WEBHOOK_URL", "").strip()
     api_key = env.get("GEMINI_API_KEY", "").strip()
     model = env.get("GEMINI_MODEL", "").strip() or DEFAULT_MODEL
@@ -595,7 +597,9 @@ def run(
 
     state = load_state(state_path, now)
     items, failed = collect(sources, now)
-    new = [it for it in items if it.key not in state["urls"]]
+    if ignore_state:
+        log.info("IGNORE_STATE: проверяю и уже отправленные новости")
+    new = [it for it in items if ignore_state or it.key not in state["urls"]]
     log.info("Свежих новостей: %d, из них новых (не отправлялись): %d", len(items), len(new))
 
     results: dict[str, dict] = {}

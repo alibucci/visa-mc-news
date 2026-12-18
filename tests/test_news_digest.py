@@ -421,6 +421,22 @@ def test_run_dry_run_prints_and_does_not_post(net, tmp_path, capsys):
     assert not state.exists()
 
 
+def test_ignore_state_only_in_dry_run(net, tmp_path, capsys):
+    state = tmp_path / "sent.json"
+    env = {"SLACK_WEBHOOK_URL": WEBHOOK, "GEMINI_API_KEY": "k"}
+    fake = net(feeds_for_run(), gemini=[FakeResponse(payload=gemini_payload(GEMINI_OK))] * 2)
+    assert nd.run(env, NOW, [OFFICIAL, MEDIA, KZ], state) == 0
+    # без DRY_RUN флаг игнорируется: всё уже отправлено, Gemini не зовём
+    assert nd.run({**env, "IGNORE_STATE": "1"}, NOW, [OFFICIAL, MEDIA, KZ], state) == 0
+    assert len(fake.gemini_calls) == 1
+    # с DRY_RUN — проверяем заново и печатаем, состояние не трогаем
+    before = state.read_text()
+    assert nd.run({**env, "IGNORE_STATE": "1", "DRY_RUN": "1"}, NOW, [OFFICIAL, MEDIA, KZ], state) == 0
+    assert len(fake.gemini_calls) == 2
+    assert "Visa sets new merchant rules" in capsys.readouterr().out
+    assert state.read_text() == before
+
+
 def test_run_requires_webhook_unless_dry_run(net, tmp_path):
     net({})
     assert nd.run({"GEMINI_API_KEY": "k"}, NOW, [], tmp_path / "s.json") == 2

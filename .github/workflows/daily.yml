@@ -9,6 +9,10 @@ on:
         description: "Пробный запуск: напечатать сообщение в лог, не отправлять в Slack и не сохранять состояние"
         type: boolean
         default: true
+      ignore_state:
+        description: "Только с dry_run: проверить и уже отправленные новости (для настройки фильтра)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -40,6 +44,7 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
           POST_EMPTY: ${{ vars.POST_EMPTY || '1' }}
+          IGNORE_STATE: ${{ inputs.ignore_state && '1' || '0' }}
         run: python news_digest.py
 
       - name: Commit state
