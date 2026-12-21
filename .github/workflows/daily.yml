@@ -1,8 +1,14 @@
 name: Daily Visa/MC digest
 
 on:
+  # GitHub запускает задачи по расписанию с опозданием, иногда на несколько часов (19–20.12.2026 опоздание
+  # было 5,5 ч). Поэтому стартуем заранее, три раза за утро, а скрипт сам ждёт 10:30 по Астане (DAILY=1).
+  # Первый запуск, который стартовал, делает выпуск; остальные видят last_daily и выходят.
+  # Минуты не круглые: в :00 и :30 у GitHub пик нагрузки.
   schedule:
-    - cron: "30 5 * * *" # 10:30 по Астане (UTC+5)
+    - cron: "43 0 * * *" # 05:43 по Астане (UTC+5)
+    - cron: "43 2 * * *" # 07:43
+    - cron: "13 4 * * *" # 09:13
   workflow_dispatch:
     inputs:
       dry_run:
@@ -11,6 +17,10 @@ on:
         default: true
       ignore_state:
         description: "Только с dry_run: проверить и уже отправленные новости (для настройки фильтра)"
+        type: boolean
+        default: false
+      daily:
+        description: "Без dry_run: как ежедневный выпуск — дождаться 10:30 по Астане, один раз за день"
         type: boolean
         default: false
 
@@ -24,11 +34,15 @@ concurrency:
 jobs:
   digest:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 340 # до 5 ч ожидания 10:30 + сбор и Gemini
     env:
       DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
+      DAILY: ${{ (github.event_name == 'schedule' || inputs.daily) && '1' || '0' }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          # свежий main, а не коммит на момент постановки в очередь: нужен актуальный state/sent.json
+          ref: ${{ github.event_name == 'schedule' && 'main' || github.ref }}
 
       - uses: actions/setup-python@v6
         with:

@@ -487,3 +487,54 @@ def test_ignore_state_only_in_dry_run(net, tmp_path, capsys):
 def test_run_requires_webhook_unless_dry_run(net, tmp_path):
     net({})
     assert nd.run({"GEMINI_API_KEY": "k"}, NOW, [], tmp_path / "s.json") == 2
+
+
+# ---------------------------------------------------------------- ежедневный режим (DAILY)
+
+
+def test_daily_waits_until_post_at_and_runs_once_per_day(net, monkeypatch, tmp_path):
+    early = datetime(2026, 12, 21, 1, 0, tzinfo=timezone.utc)  # 06:00 по Астане
+    clock = {"now": early}
+    sleeps = []
+
+    def fake_sleep(seconds):
+        sleeps.append(seconds)
+        clock["now"] += timedelta(seconds=seconds)
+
+    monkeypatch.setattr(nd, "utcnow", lambda: clock["now"])
+    monkeypatch.setattr(nd.time, "sleep", fake_sleep)
+    fake = net(feeds_for_run(), gemini=[FakeResponse(payload=gemini_payload(GEMINI_OK))])
+    state = tmp_path / "sent.json"
+    env = {"SLACK_WEBHOOK_URL": WEBHOOK, "GEMINI_API_KEY": "k", "DAILY": "1"}
+
+    assert nd.run(env, early, [OFFICIAL, MEDIA, KZ], state) == 0
+    # ждал до 10:20 (сбор), потом до 10:30 (отправка)
+    assert sleeps[0] == pytest.approx((4 * 60 + 20) * 60)
+    assert clock["now"] == datetime(2026, 12, 21, 5, 30, tzinfo=timezone.utc)
+    assert len(fake.slack_posts) == 1
+    saved = json.loads(state.read_text())
+    assert saved["last_daily"] == "2026-12-21"
+
+    # второй запуск по расписанию в тот же день — ничего не делает
+    assert nd.run(env, clock["now"] + timedelta(hours=1), [OFFICIAL, MEDIA, KZ], state) == 0
+    assert len(fake.slack_posts) == 1
+
+
+def test_daily_late_start_posts_immediately(net, monkeypatch, tmp_path):
+    late = datetime(2026, 12, 21, 11, 0, tzinfo=timezone.utc)  # 16:00 по Астане
+    monkeypatch.setattr(nd, "utcnow", lambda: late)
+    sleeps = []
+    monkeypatch.setattr(nd.time, "sleep", sleeps.append)
+    fake = net(feeds_for_run(), gemini=[FakeResponse(payload=gemini_payload(GEMINI_OK))])
+    env = {"SLACK_WEBHOOK_URL": WEBHOOK, "GEMINI_API_KEY": "k", "DAILY": "1"}
+    assert nd.run(env, late, [OFFICIAL, MEDIA, KZ], tmp_path / "s.json") == 0
+    assert sleeps == [] and len(fake.slack_posts) == 1
+
+
+def test_daily_ignored_in_dry_run(net, monkeypatch, tmp_path):
+    monkeypatch.setattr(nd, "utcnow", lambda: NOW - timedelta(hours=3))
+    sleeps = []
+    monkeypatch.setattr(nd.time, "sleep", sleeps.append)
+    net(feeds_for_run(), gemini=[FakeResponse(payload=gemini_payload(GEMINI_OK))])
+    assert nd.run({"DRY_RUN": "1", "DAILY": "1", "GEMINI_API_KEY": "k"}, NOW - timedelta(hours=3), [OFFICIAL], tmp_path / "s.json") == 0
+    assert sleeps == []

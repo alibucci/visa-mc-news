@@ -13,6 +13,9 @@
   DRY_RUN=1          напечатать сообщение вместо отправки и не сохранять состояние
   POST_EMPTY=0       не писать в Slack, если новостей нет
   IGNORE_STATE=1     только вместе с DRY_RUN=1: проверить и уже отправленные новости (для настройки фильтра)
+  DAILY=1            ежедневный выпуск: дождаться POST_AT (по умолчанию 10:30 по Астане), собрать новости
+                     за 10 минут до него и не отправлять второй выпуск за тот же день
+  POST_AT=10:30      время ежедневного выпуска по Астане
 """
 
 from __future__ import annotations
@@ -48,6 +51,9 @@ DEFAULT_MODEL = "gemini-flash-latest"
 TAGS = ("эмиссия", "эквайринг", "правила и тарифы", "безопасность", "технологии")
 STATE_PATH = Path(__file__).resolve().parent / "state" / "sent.json"
 SLACK_MAX_CHARS = 39000
+DEFAULT_POST_AT = "10:30"
+PREPARE_MINUTES = 10  # за сколько минут до POST_AT начинать сбор и разбор новостей
+MAX_WAIT_HOURS = 5  # GitHub обрывает задачу через 6 ч; дальше ждать нельзя
 
 # Для СМИ: новость берём, только если в заголовке или анонсе есть одно из этих слов.
 KEYWORDS_RE = re.compile(
@@ -594,16 +600,42 @@ def load_state(path: Path, now: datetime) -> dict:
             continue
         if when >= cutoff:
             kept[key] = seen
-    return {"last_run": data.get("last_run") if isinstance(data, dict) else None, "urls": kept}
+    data = data if isinstance(data, dict) else {}
+    return {"last_run": data.get("last_run"), "last_daily": data.get("last_daily"), "urls": kept}
 
 
 def save_state(path: Path, state: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    state = {"last_run": state.get("last_run"), "urls": dict(sorted(state["urls"].items()))}
+    state = {
+        "last_run": state.get("last_run"),
+        "last_daily": state.get("last_daily"),
+        "urls": dict(sorted(state["urls"].items())),
+    }
     path.write_text(json.dumps(state, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
 
 
 # ---------------------------------------------------------------- запуск
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def daily_target(now: datetime, post_at: str) -> datetime:
+    """Время ежедневного выпуска сегодня (по Астане) в UTC."""
+    hour, minute = (int(x) for x in post_at.split(":"))
+    local = now.astimezone(ASTANA_TZ).replace(hour=hour, minute=minute, second=0, microsecond=0)
+    return local.astimezone(timezone.utc)
+
+
+def wait_until(moment: datetime, what: str) -> None:
+    """GitHub запускает задачи по расписанию с опозданием, поэтому стартуем заранее и ждём нужного времени."""
+    delay = (moment - utcnow()).total_seconds()
+    if delay <= 0:
+        return
+    delay = min(delay, MAX_WAIT_HOURS * 3600)
+    log.info("Жду %s до %s по Астане (%.0f мин)", what, moment.astimezone(ASTANA_TZ).strftime("%H:%M"), delay / 60)
+    time.sleep(delay)
 
 
 def run(
@@ -621,12 +653,23 @@ def run(
     webhook = env.get("SLACK_WEBHOOK_URL", "").strip()
     api_key = env.get("GEMINI_API_KEY", "").strip()
     model = env.get("GEMINI_MODEL", "").strip() or DEFAULT_MODEL
+    daily = env.get("DAILY", "0").strip() == "1" and not dry_run
+    post_at = env.get("POST_AT", "").strip() or DEFAULT_POST_AT
 
     if not dry_run and not webhook:
         log.error("SLACK_WEBHOOK_URL не задан")
         return 2
 
     state = load_state(state_path, now)
+    target = None
+    if daily:
+        today = now.astimezone(ASTANA_TZ).date().isoformat()
+        if state.get("last_daily") == today:
+            log.info("Ежедневный выпуск за %s уже отправлен, выхожу", today)
+            return 0
+        target = daily_target(now, post_at)
+        wait_until(target - timedelta(minutes=PREPARE_MINUTES), "начала сбора")
+        now = max(now, utcnow())
     items, failed = collect(sources, now)
     if ignore_state:
         log.info("IGNORE_STATE: проверяю и уже отправленные новости")
@@ -656,6 +699,8 @@ def run(
     log.info("Релевантных после склейки дублей: %d (KZ/регион: %d)", len(entries), sum(e.kz for e in entries))
     text = build_message(entries, failed, now.astimezone(ASTANA_TZ), post_empty)
     if text:
+        if target is not None:
+            wait_until(target, "отправки")
         try:
             deliver(text, dry_run, webhook)
         except SlackError as exc:
@@ -672,6 +717,8 @@ def run(
         if it.id in results:  # неоценённые моделью новости попробуем в следующий раз
             state["urls"][it.key] = stamp
     state["last_run"] = stamp
+    if daily:
+        state["last_daily"] = now.astimezone(ASTANA_TZ).date().isoformat()
     save_state(state_path, state)
     log.info("Состояние сохранено: %d URL", len(state["urls"]))
     return 0
