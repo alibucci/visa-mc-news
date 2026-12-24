@@ -14,7 +14,7 @@
   POST_EMPTY=0       не писать в Slack, если новостей нет
   IGNORE_STATE=1     только вместе с DRY_RUN=1: проверить и уже отправленные новости (для настройки фильтра)
   DAILY=1            ежедневный выпуск: дождаться POST_AT (по умолчанию 10:30 по Астане), собрать новости
-                     за 10 минут до него и не отправлять второй выпуск за тот же день
+                     за 25 минут до него и не отправлять второй выпуск за тот же день
   POST_AT=10:30      время ежедневного выпуска по Астане
 """
 
@@ -52,7 +52,7 @@ TAGS = ("эмиссия", "эквайринг", "правила и тарифы"
 STATE_PATH = Path(__file__).resolve().parent / "state" / "sent.json"
 SLACK_MAX_CHARS = 39000
 DEFAULT_POST_AT = "10:30"
-PREPARE_MINUTES = 10  # за сколько минут до POST_AT начинать сбор и разбор новостей
+PREPARE_MINUTES = 25  # за сколько минут до POST_AT начинать: 7 попыток Gemini занимают до ~25 минут
 MAX_WAIT_HOURS = 5  # GitHub обрывает задачу через 6 ч; дальше ждать нельзя
 
 # Для СМИ: новость берём, только если в заголовке или анонсе есть одно из этих слов.
@@ -668,7 +668,11 @@ def run(
             log.info("Ежедневный выпуск за %s уже отправлен, выхожу", today)
             return 0
         target = daily_target(now, post_at)
-        wait_until(target - timedelta(minutes=PREPARE_MINUTES), "начала сбора")
+        start = target - timedelta(minutes=PREPARE_MINUTES)
+        if start - now > timedelta(hours=MAX_WAIT_HOURS):
+            log.info("До выпуска больше %d ч, выхожу: его сделает один из следующих запусков", MAX_WAIT_HOURS)
+            return 0
+        wait_until(start, "начала сбора")
         now = max(now, utcnow())
     items, failed = collect(sources, now)
     if ignore_state:

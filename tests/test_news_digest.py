@@ -508,8 +508,8 @@ def test_daily_waits_until_post_at_and_runs_once_per_day(net, monkeypatch, tmp_p
     env = {"SLACK_WEBHOOK_URL": WEBHOOK, "GEMINI_API_KEY": "k", "DAILY": "1"}
 
     assert nd.run(env, early, [OFFICIAL, MEDIA, KZ], state) == 0
-    # ждал до 10:20 (сбор), потом до 10:30 (отправка)
-    assert sleeps[0] == pytest.approx((4 * 60 + 20) * 60)
+    # ждал до 10:05 (сбор), потом до 10:30 (отправка)
+    assert sleeps[0] == pytest.approx((4 * 60 + 5) * 60)
     assert clock["now"] == datetime(2026, 12, 21, 5, 30, tzinfo=timezone.utc)
     assert len(fake.slack_posts) == 1
     saved = json.loads(state.read_text())
@@ -538,3 +538,25 @@ def test_daily_ignored_in_dry_run(net, monkeypatch, tmp_path):
     net(feeds_for_run(), gemini=[FakeResponse(payload=gemini_payload(GEMINI_OK))])
     assert nd.run({"DRY_RUN": "1", "DAILY": "1", "GEMINI_API_KEY": "k"}, NOW - timedelta(hours=3), [OFFICIAL], tmp_path / "s.json") == 0
     assert sleeps == []
+
+
+def test_daily_too_early_exits_without_posting(net, tmp_path):
+    fake = net(feeds_for_run())
+    early = datetime(2026, 12, 24, 19, 43, tzinfo=timezone.utc)  # 00:43 по Астане, до сбора больше 5 ч
+    state = tmp_path / "s.json"
+    env = {"SLACK_WEBHOOK_URL": WEBHOOK, "GEMINI_API_KEY": "k", "DAILY": "1"}
+    assert nd.run(env, early, [OFFICIAL], state) == 0
+    assert fake.slack_posts == [] and not state.exists()
+
+
+def test_schedule_covers_any_github_delay_up_to_13_hours():
+    """При любом опоздании GitHub от 0 до 13 ч хотя бы один cron стартует в окне 05:05–10:05 по Астане."""
+    workflow = (nd.STATE_PATH.parent.parent / ".github/workflows/daily.yml").read_text(encoding="utf-8")
+    crons = [(int(h), int(m)) for m, h in nd.re.findall(r'cron: "(\d+) (\d+) \* \* \*"', workflow)]
+    assert crons
+    target = nd.daily_target(datetime(2026, 12, 25, 0, 0, tzinfo=timezone.utc), nd.DEFAULT_POST_AT)
+    latest = target - timedelta(minutes=nd.PREPARE_MINUTES)
+    earliest = latest - timedelta(hours=nd.MAX_WAIT_HOURS)
+    starts = [datetime(2026, 12, day, h, m, tzinfo=timezone.utc) for day in (24, 25) for h, m in crons]
+    for delay in range(0, 13 * 60 + 1, 5):
+        assert any(earliest <= s + timedelta(minutes=delay) <= latest for s in starts), f"опоздание {delay} мин"
