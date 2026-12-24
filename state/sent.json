@@ -1,6 +1,133 @@
 {
  "last_run": "2026-12-24T05:59:29+00:00",
  "last_daily": "2026-12-24",
+ "topics": [
+  {
+   "date": "2026-12-18",
+   "title": "Halyk and Visa launch Click to Pay in Kazakhstan: card-free online payments",
+   "text": "Halyk Bank и Visa запустили сервис Click to Pay в Казахстане для онлайн-оплаты без ручного ввода реквизитов карты."
+  },
+  {
+   "date": "2026-12-18",
+   "title": "Visa Agentic Ready programme across Cemea",
+   "text": "Visa расширила программу Visa Agentic Ready на регион CEMEA для интеграции ИИ-агентов в эквайринговую инфраструктуру."
+  },
+  {
+   "date": "2026-12-18",
+   "title": "Klevo Group Launches Apple Pay for Fly Wallet Mastercard Cardholders",
+   "text": "Klevo Group подключила Apple Pay для держателей карт Fly Wallet Mastercard."
+  },
+  {
+   "date": "2026-12-18",
+   "title": "X Money opens to all free US accounts with a virtual Visa debit card",
+   "text": "X Money открыл доступ к виртуальным дебетовым картам Visa для всех бесплатных аккаунтов в США."
+  },
+  {
+   "date": "2026-12-18",
+   "title": "Казахстанцы смогут платить по QR-коду в Узбекистане, Кыргызстане и еще двух странах",
+   "text": "Центробанки стран Центральной Азии и Азербайджана начали проект по объединению национальных платёжных систем с запуском общего QR-кода к 2027 году."
+  },
+  {
+   "date": "2026-12-18",
+   "title": "Visa (V) Reaches 1 Billion Tap To Phone Payments As AI Commerce Scales",
+   "text": "Visa зафиксировала преодоление рубежа в 1 млрд транзакций по технологии Tap to Phone."
+  },
+  {
+   "date": "2026-12-18",
+   "title": "Visa (V) Brought AI Agent Commerce To Tens Of Thousands Of Small Businesses",
+   "text": "Visa масштабировала решения для коммерции на базе ИИ-агентов на десятки тысяч предприятий малого бизнеса."
+  },
+  {
+   "date": "2026-12-19",
+   "title": "Securing Agentic Commerce: Identity & Tokenization",
+   "text": "Mastercard представила стандарты безопасности для платежей с участием ИИ-агентов на базе токенизации и верификации цифровой личности."
+  },
+  {
+   "date": "2026-12-19",
+   "title": "Visa Reaches 1 Billion Tap to Phone Transactions Globally",
+   "text": "Visa зафиксировала достижение отметки в 1 миллиард транзакций по технологии Tap to Phone в мире."
+  },
+  {
+   "date": "2026-12-19",
+   "title": "Wio Bank, Mastercard Set Q1 2027 UAE Agentic Card Controls",
+   "text": "Wio Bank и Mastercard анонсировали внедрение инструментов контроля карточных платежей ИИ-агентами в ОАЭ в первом квартале 2027 года."
+  },
+  {
+   "date": "2026-12-21",
+   "title": "Страны Центральной Азии объединят платёжные системы",
+   "text": "Страны Центральной Азии планируют интеграцию национальных платёжных систем для трансграничных расчетов и переводов."
+  },
+  {
+   "date": "2026-12-21",
+   "title": "1 agentic payments infrastructure",
+   "text": "Mastercard развивает инфраструктуру платежей для ИИ-агентов (agentic payments)."
+  },
+  {
+   "date": "2026-12-21",
+   "title": "Chargebacks: The case for coordination",
+   "text": "Mastercard подчеркивает необходимость усиления пре-диспутной координации между эмитентами и торговцами для снижения числа чарджбэков."
+  },
+  {
+   "date": "2026-12-21",
+   "title": "Faster Payment Fraud Prevention with Threat Intelligence",
+   "text": "Mastercard продвигает использование киберразведки Recorded Future для защиты мгновенных платежей от мошенничества."
+  },
+  {
+   "date": "2026-12-21",
+   "title": "Agentic AI and the future of B2B payments",
+   "text": "Mastercard освещает внедрение автономных ИИ-агентов в B2B-платежи для автоматизации взаиморасчетов и выставления счетов."
+  },
+  {
+   "date": "2026-12-21",
+   "title": "Mastercard's Recorded Future Partners with Wipro to Launch AI-Powered Threat Intelligence Managed Service",
+   "text": "Recorded Future (Mastercard) в партнерстве с Wipro запустила управляемый сервис киберразведки на базе ИИ."
+  },
+  {
+   "date": "2026-12-22",
+   "title": "Центробанки стран Центральной Азии и Азербайджана рассмотрели возможности взаимной интеграции национальных систем QR-платежей",
+   "text": "Центральные банки стран Центральной Азии и Азербайджана обсуждают объединение национальных систем QR-платежей."
+  },
+  {
+   "date": "2026-12-23",
+   "title": "Xalq Bank launches Visa “Click to Pay” Service",
+   "text": "Азербайджанский Xalq Bank внедрил сервис Visa Click to Pay для безопасных покупок в один клик."
+  },
+  {
+   "date": "2026-12-23",
+   "title": "Трансграничные QR-платежи в Казахстане: сроки в 2027 году",
+   "text": "В Казахстане обозначены ориентиры запуска трансграничных QR-платежей к 2027 году в рамках Национальной платежной системы."
+  },
+  {
+   "date": "2026-12-23",
+   "title": "MoonPay launches stablecoin Visa card programmes for businesses",
+   "text": "MoonPay запустил B2B-сервис выпуска карт Visa с балансом и расчетами в стейблкоинах."
+  },
+  {
+   "date": "2026-12-23",
+   "title": "Ecobank, Visa International launch Tokenisation",
+   "text": "Ecobank совместно с Visa запустил сервис токенизации карт для защиты цифровых транзакций."
+  },
+  {
+   "date": "2026-12-24",
+   "title": "Центральные банки стран ЦА и Азербайджана обсудили интеграцию национальных систем QR-платежей",
+   "text": "Центробанки стран Центральной Азии и Азербайджана готовят запуск пилота по интеграции национальных систем QR-платежей во второй половине 2027 года."
+  },
+  {
+   "date": "2026-12-24",
+   "title": "Visa’s Tap to Phone Surpasses One Billion Transactions",
+   "text": "Visa зафиксировала более 1 млрд транзакций по технологии Tap to Phone."
+  },
+  {
+   "date": "2026-12-24",
+   "title": "Узбекистан запустит QR-платежи еще с четырьмя странами",
+   "text": "Узбекистан планирует запуск взаимных QR-платежей еще с четырьмя странами региона."
+  },
+  {
+   "date": "2026-12-24",
+   "title": "DeepLumen Pilots Agentic Payments in Hong Kong With Visa Intelligent Commerce",
+   "text": "DeepLumen запустила пилот платежей через ИИ-агентов в Гонконге с использованием Visa Intelligent Commerce."
+  }
+ ],
  "urls": {
   "https://finextra.com/event-info/646/closing-the-dispute-gap-how-closer-collaboration-can-reduce-chargebacks": "2026-12-18T08:10:14+00:00",
   "https://finextra.com/pressarticle/111999/visa-agentic-ready-programme-across-cemea": "2026-12-18T08:10:14+00:00",

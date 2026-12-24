@@ -560,3 +560,64 @@ def test_schedule_covers_any_github_delay_up_to_13_hours():
     starts = [datetime(2026, 12, day, h, m, tzinfo=timezone.utc) for day in (24, 25) for h, m in crons]
     for delay in range(0, 13 * 60 + 1, 5):
         assert any(earliest <= s + timedelta(minutes=delay) <= latest for s in starts), f"опоздание {delay} мин"
+
+
+# ---------------------------------------------------------------- память об отправленных темах
+
+
+def test_sent_topics_are_remembered_and_repeats_dropped(net, tmp_path):
+    state = tmp_path / "sent.json"
+    env = {"SLACK_WEBHOOK_URL": WEBHOOK, "GEMINI_API_KEY": "k"}
+    repeat = [
+        {"id": "n1", "relevant": True, "tags": [], "kz": True, "summary": "Пересказ.", "repeat_of": "h1"},
+        {"id": "n2", "relevant": True, "tags": [], "kz": True, "summary": "Новое.", "repeat_of": "h99"},
+    ]
+    other = nd.Source("Profit.kz", "https://profit.test/rss")
+    feeds = {
+        **feeds_for_run(),
+        other.url: rss(
+            [
+                {"title": "Правила Visa для мерчантов: пересказ", "link": "https://profit.test/1"},
+                {"title": "Visa назначила дату запуска", "link": "https://profit.test/2"},
+            ]
+        ),
+    }
+    fake = net(feeds, gemini=[FakeResponse(payload=gemini_payload(GEMINI_OK)), FakeResponse(payload=gemini_payload(repeat))])
+    assert nd.run(env, NOW, [OFFICIAL, MEDIA, KZ], state) == 0
+    topics = json.loads(state.read_text())["topics"]
+    # запоминаем только отправленное: без дублей и нерелевантных
+    assert {t["title"] for t in topics} == {"Visa sets new merchant rules", "Visa запускает токенизацию в Казахстане"}
+    assert {t["date"] for t in topics} == {"2026-12-18"}
+
+    assert nd.run(env, NOW, [other], state) == 0
+    prompt = fake.gemini_calls[1]["body"]["contents"][0]["parts"][0]["text"]
+    assert "Visa sets new merchant rules" in prompt.split("Уже отправлено:")[1].split("Новости:")[0]
+    assert "пересказ" not in fake.slack_posts[1]
+    assert "Visa назначила дату запуска" in fake.slack_posts[1]  # неизвестный id повтора игнорируем
+
+
+def test_topics_older_than_14_days_are_forgotten(tmp_path):
+    path = tmp_path / "sent.json"
+    path.write_text(
+        json.dumps(
+            {
+                "urls": {},
+                "topics": [
+                    {"date": "2026-12-03", "title": "старая", "text": ""},
+                    {"date": "2026-12-04", "title": "ещё помним", "text": ""},
+                    {"title": "битая запись"},
+                ],
+            }
+        )
+    )
+    assert [t["title"] for t in nd.load_state(path, NOW)["topics"]] == ["ещё помним"]
+
+
+def test_ignore_state_compares_only_with_previous_days(net, tmp_path):
+    state = tmp_path / "sent.json"
+    topics = [{"date": "2026-12-17", "title": "ВЧЕРА", "text": ""}, {"date": "2026-12-18", "title": "СЕГОДНЯ", "text": ""}]
+    state.write_text(json.dumps({"urls": {}, "topics": topics}))
+    fake = net(feeds_for_run(), gemini=[FakeResponse(payload=gemini_payload(GEMINI_OK))])
+    assert nd.run({"DRY_RUN": "1", "IGNORE_STATE": "1", "GEMINI_API_KEY": "k"}, NOW, [OFFICIAL, MEDIA, KZ], state) == 0
+    prompt = fake.gemini_calls[0]["body"]["contents"][0]["parts"][0]["text"]
+    assert "ВЧЕРА" in prompt and "СЕГОДНЯ" not in prompt

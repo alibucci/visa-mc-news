@@ -42,6 +42,7 @@ log = logging.getLogger("digest")
 ASTANA_TZ = timezone(timedelta(hours=5))
 FRESH_HOURS = 36
 KEEP_DAYS = 30
+TOPIC_DAYS = 14  # сколько дней помнить отправленные новости, чтобы не повторять ту же тему из другого издания
 BATCH_SIZE = 40
 HTTP_TIMEOUT = 30
 GEMINI_TIMEOUT = 180
@@ -358,14 +359,26 @@ relevant = false для:
 - kz = true, если новость про Казахстан, Центральную Азию или СНГ, либо это глобальное изменение правил, тарифов, требований безопасности или стандартов Visa/Mastercard, которое затронет банки и мерчантов в Казахстане. Иначе false.
 - summary: 1–2 предложения на русском: что произошло и что это значит для процессора и его клиентов (эмитентов, эквайеров, мерчантов). Если есть срок внедрения — укажи его. Для нерелевантных — пустая строка.
 - title_ru: если заголовок не на русском и не на английском (например, на казахском) — перевод заголовка на русский; иначе пустая строка.
-- same_as: если новость описывает то же событие, что и другая новость из этого списка, укажи id той новости; иначе null. Если среди дублей есть official=true, указывай на неё.
+- same_as: если новость описывает то же событие, что и другая новость из этого списка, укажи id той новости; иначе null. Событие то же, даже если издания подают его с разных сторон (одно пишет про весь регион, другое про одну из стран-участниц). Если среди дублей есть official=true, указывай на неё.
+- repeat_of: если новость описывает событие, о котором команда уже читала (список «Уже отправлено» ниже), и не добавляет важных новых фактов, укажи id оттуда (например, "h3"); иначе null.
+  Важные новые факты: событие перешло на новый этап (подписано, запущено, отменено), впервые названы дата, тариф, требование или технический стандарт, присоединился новый крупный участник. Другое издание, другая формулировка, мнение или пересказ — не новые факты.
+  Общая тема — ещё не повтор: запуск Click to Pay другим банком или платежи через ИИ-агентов у другой компании — это отдельные события, для них null.
 
 Верни только JSON вида:
-{"items": [{"id": "n1", "relevant": true, "tags": ["правила и тарифы"], "kz": false, "summary": "...", "title_ru": "", "same_as": null}]}
-Ровно один объект на каждый id из входа.
-
-Новости:
+{"items": [{"id": "n1", "relevant": true, "tags": ["правила и тарифы"], "kz": false, "summary": "...", "title_ru": "", "same_as": null, "repeat_of": null}]}
+Ровно один объект на каждый id из списка «Новости».
 """
+
+
+def build_prompt(news: list[dict], history: list[dict]) -> str:
+    sent = [{"id": f"h{n}", "date": t["date"], "title": t["title"], "text": t["text"]} for n, t in enumerate(history, 1)]
+    return (
+        PROMPT
+        + "\nУже отправлено:\n"
+        + json.dumps(sent, ensure_ascii=False, indent=1)
+        + "\n\nНовости:\n"
+        + json.dumps(news, ensure_ascii=False, indent=1)
+    )
 
 
 def _parse_gemini(payload: dict) -> dict:
@@ -434,7 +447,9 @@ def _as_bool(value) -> bool:
     return bool(value)
 
 
-def classify(items: list[Item], api_key: str, model: str) -> dict[str, dict]:
+def classify(items: list[Item], api_key: str, model: str, history: list[dict] | None = None) -> dict[str, dict]:
+    history = history or []
+    sent_ids = {f"h{n}": topic for n, topic in enumerate(history, 1)}
     results: dict[str, dict] = {}
     for start in range(0, len(items), BATCH_SIZE):
         batch = items[start : start + BATCH_SIZE]
@@ -449,7 +464,7 @@ def classify(items: list[Item], api_key: str, model: str) -> dict[str, dict]:
             }
             for it in batch
         ]
-        data = call_gemini(PROMPT + json.dumps(payload, ensure_ascii=False, indent=1), api_key, model)
+        data = call_gemini(build_prompt(payload, history), api_key, model)
         ids = {it.id for it in batch}
         for row in data["items"]:
             if not isinstance(row, dict) or row.get("id") not in ids:
@@ -459,6 +474,7 @@ def classify(items: list[Item], api_key: str, model: str) -> dict[str, dict]:
                 raw_tags = [raw_tags]
             tags = [tag for tag in TAGS if tag in raw_tags][:2] if isinstance(raw_tags, list) else []
             same_as = row.get("same_as")
+            repeat_of = row.get("repeat_of")
             results[row["id"]] = {
                 "relevant": _as_bool(row.get("relevant")),
                 "tags": tags,
@@ -466,6 +482,7 @@ def classify(items: list[Item], api_key: str, model: str) -> dict[str, dict]:
                 "summary": clean_text(str(row.get("summary") or "")),
                 "title_ru": clean_text(str(row.get("title_ru") or "")),
                 "same_as": same_as if same_as in ids and same_as != row["id"] else None,
+                "repeat_of": sent_ids[repeat_of]["title"] if repeat_of in sent_ids else None,
             }
         log.info("Gemini: пакет %d–%d, оценено %d", start + 1, start + len(batch), sum(1 for i in ids if i in results))
     return results
@@ -474,7 +491,15 @@ def classify(items: list[Item], api_key: str, model: str) -> dict[str, dict]:
 def select(items: list[Item], results: dict[str, dict]) -> list[Entry]:
     """Оставляет релевантные новости, склеивает дубли, из дубля берёт официальный источник."""
     order = {it.id: n for n, it in enumerate(items)}
-    relevant = [it for it in items if results.get(it.id, {}).get("relevant")]
+    relevant = []
+    for it in items:
+        res = results.get(it.id, {})
+        if not res.get("relevant"):
+            continue
+        if res.get("repeat_of"):
+            log.info("Повтор: «%s» — уже отправляли «%s»", it.title, res["repeat_of"])
+            continue
+        relevant.append(it)
     rel_ids = {it.id for it in relevant}
     parent = {i: i for i in rel_ids}
 
@@ -601,7 +626,14 @@ def load_state(path: Path, now: datetime) -> dict:
         if when >= cutoff:
             kept[key] = seen
     data = data if isinstance(data, dict) else {}
-    return {"last_run": data.get("last_run"), "last_daily": data.get("last_daily"), "urls": kept}
+    oldest = (now - timedelta(days=TOPIC_DAYS)).astimezone(ASTANA_TZ).date().isoformat()
+    raw_topics = data.get("topics")
+    topics = [
+        {"date": t["date"], "title": t["title"], "text": str(t.get("text") or "")}
+        for t in (raw_topics if isinstance(raw_topics, list) else [])
+        if isinstance(t, dict) and isinstance(t.get("date"), str) and isinstance(t.get("title"), str) and t["date"] >= oldest
+    ]
+    return {"last_run": data.get("last_run"), "last_daily": data.get("last_daily"), "topics": topics, "urls": kept}
 
 
 def save_state(path: Path, state: dict) -> None:
@@ -609,6 +641,7 @@ def save_state(path: Path, state: dict) -> None:
     state = {
         "last_run": state.get("last_run"),
         "last_daily": state.get("last_daily"),
+        "topics": state.get("topics") or [],
         "urls": dict(sorted(state["urls"].items())),
     }
     path.write_text(json.dumps(state, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
@@ -680,12 +713,17 @@ def run(
     new = [it for it in items if ignore_state or it.key not in state["urls"]]
     log.info("Свежих новостей: %d, из них новых (не отправлялись): %d", len(items), len(new))
 
+    day = now.astimezone(ASTANA_TZ).date().isoformat()
+    history = state["topics"]
+    if ignore_state:  # сегодняшний выпуск проверяем заново, поэтому сравниваем только с прошлыми днями
+        history = [t for t in history if t["date"] < day]
+
     results: dict[str, dict] = {}
     if new:
         try:
             if not api_key:
                 raise LLMError("GEMINI_API_KEY не задан")
-            results = classify(new, api_key, model)
+            results = classify(new, api_key, model, history)
         except LLMError as exc:
             log.error("LLM недоступен: %s", exc)
             warning = (
@@ -720,9 +758,10 @@ def run(
     for it in new:
         if it.id in results:  # неоценённые моделью новости попробуем в следующий раз
             state["urls"][it.key] = stamp
+    state["topics"] += [{"date": day, "title": e.item.title, "text": e.summary} for e in entries]
     state["last_run"] = stamp
     if daily:
-        state["last_daily"] = now.astimezone(ASTANA_TZ).date().isoformat()
+        state["last_daily"] = day
     save_state(state_path, state)
     log.info("Состояние сохранено: %d URL", len(state["urls"]))
     return 0
