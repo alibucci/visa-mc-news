@@ -1,6 +1,6 @@
 {
- "last_run": "2026-12-24T05:59:29+00:00",
- "last_daily": "2026-12-24",
+ "last_run": "2026-12-25T05:05:00+00:00",
+ "last_daily": "2026-12-25",
  "topics": [
   {
    "date": "2026-12-18",
@@ -126,11 +126,17 @@
    "date": "2026-12-24",
    "title": "DeepLumen Pilots Agentic Payments in Hong Kong With Visa Intelligent Commerce",
    "text": "DeepLumen запустила пилот платежей через ИИ-агентов в Гонконге с использованием Visa Intelligent Commerce."
+  },
+  {
+   "date": "2026-12-25",
+   "title": "Paysera launches Visa+, letting clients receive money by mobile number",
+   "text": "Paysera подключила сервис Visa+, позволяющий клиентам получать P2P-переводы на карты Visa по номеру мобильного телефона. Процессору это демонстрирует кейс расширения функциональности мгновенных переводов Visa Direct через сервисы псевдонимов (alias directory) для банков-эмитентов."
   }
  ],
  "urls": {
   "https://finextra.com/event-info/646/closing-the-dispute-gap-how-closer-collaboration-can-reduce-chargebacks": "2026-12-18T08:10:14+00:00",
   "https://finextra.com/pressarticle/111999/visa-agentic-ready-programme-across-cemea": "2026-12-18T08:10:14+00:00",
+  "https://finextra.com/pressarticle/112015/paysera-launches-visa-letting-clients-receive-money-by-mobile-number": "2026-12-25T05:05:00+00:00",
   "https://investor.mastercard.com/investor-news/investor-news-details/2026/Mastercard-SpendingPulse-U-S--Holiday-Retail-Sales-Rise-5-7-Fueled-by-Strong-Tech-Spending/default.aspx": "2026-12-23T11:25:14+00:00",
   "https://kz.kursiv.media/2026-12-17/svan-kazahstan-uzbekistan-i-azerbajdzhan-sozdayut-obshuyu-sistemu-dlya-platezhej-i-perevodov": "2026-12-18T09:25:15+00:00",
   "https://kz.kursiv.media/2026-12-19/lngr-kazakhstan-hong-kong-macau-visa-free-entry": "2026-12-19T10:56:58+00:00",
